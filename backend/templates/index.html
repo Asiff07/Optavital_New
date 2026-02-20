@@ -1,0 +1,857 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>OPTAVITAL — Live Health Monitor</title>
+    <meta name="description"
+        content="Real-time health monitoring dashboard — Heart Rate, SpO2, Temperature, Color from ESP32 + MAX30102 + TCS34725">
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.4/socket.io.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link href="https://cdn.jsdelivr.net/npm/remixicon@3.5.0/fonts/remixicon.css" rel="stylesheet">
+
+    <style>
+        :root {
+            --primary: #3b82f6;
+            --secondary: #64748b;
+            --success: #10b981;
+            --danger: #ef4444;
+            --warning: #f59e0b;
+            --purple: #8b5cf6;
+            --teal: #14b8a6;
+
+            --bg-color: #f0f2f5;
+            --card-bg: rgba(255, 255, 255, 0.88);
+            --text-color: #1f2937;
+            --text-muted: #6b7280;
+            --glass-border: 1px solid rgba(255, 255, 255, 0.3);
+            --shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            --table-stripe: rgba(0, 0, 0, 0.02);
+            --table-hover: rgba(59, 130, 246, 0.06);
+        }
+
+        html[data-theme="dark"] {
+            --bg-color: #0f172a;
+            --card-bg: rgba(30, 41, 59, 0.75);
+            --text-color: #f8fafc;
+            --text-muted: #94a3b8;
+            --glass-border: 1px solid rgba(255, 255, 255, 0.08);
+            --shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.3);
+            --table-stripe: rgba(255, 255, 255, 0.02);
+            --table-hover: rgba(59, 130, 246, 0.1);
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body,
+        .card,
+        .theme-toggle,
+        .metric-value,
+        .status-pill,
+        .chart-container,
+        .history-container,
+        td,
+        th {
+            transition: background-color 0.3s ease, color 0.3s ease, border-color 0.3s ease;
+        }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            padding: 20px;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        /* ── Header ── */
+        .header {
+            width: 100%;
+            max-width: 1060px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 24px;
+            padding: 10px 0;
+        }
+
+        .logo {
+            font-size: 1.5rem;
+            font-weight: 700;
+            background: linear-gradient(135deg, var(--primary), var(--purple));
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            letter-spacing: -0.5px;
+        }
+
+        .theme-toggle {
+            background: var(--card-bg);
+            border: var(--glass-border);
+            color: var(--text-color);
+            padding: 8px 16px;
+            border-radius: 9999px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 0.9rem;
+            font-weight: 500;
+            box-shadow: var(--shadow);
+            outline: none;
+        }
+
+        .theme-toggle:hover {
+            opacity: 0.85;
+            transform: scale(1.02);
+        }
+
+        /* ── Layout ── */
+        .container {
+            width: 100%;
+            max-width: 1060px;
+            display: grid;
+            gap: 24px;
+        }
+
+        /* ── Status ── */
+        .status-row {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 16px;
+            flex-wrap: wrap;
+        }
+
+        .status-pill {
+            display: inline-flex;
+            align-items: center;
+            padding: 6px 14px;
+            border-radius: 9999px;
+            font-size: 0.85rem;
+            font-weight: 500;
+            background: var(--card-bg);
+            border: var(--glass-border);
+            box-shadow: var(--shadow);
+        }
+
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            margin-right: 8px;
+            background-color: var(--secondary);
+            animation: pulse 2s infinite;
+        }
+
+        .connected .status-dot {
+            background-color: var(--success);
+        }
+
+        .disconnected .status-dot {
+            background-color: var(--danger);
+        }
+
+        .cycle-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 6px 14px;
+            border-radius: 9999px;
+            font-size: 0.85rem;
+            font-weight: 600;
+            background: var(--card-bg);
+            border: var(--glass-border);
+            box-shadow: var(--shadow);
+            color: var(--text-muted);
+        }
+
+        /* ── KPI Cards ── */
+        .metrics-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            gap: 20px;
+        }
+
+        .card {
+            background: var(--card-bg);
+            backdrop-filter: blur(12px);
+            border: var(--glass-border);
+            border-radius: 16px;
+            padding: 24px;
+            box-shadow: var(--shadow);
+            position: relative;
+            overflow: hidden;
+        }
+
+        .card::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 4px;
+            background: currentColor;
+            opacity: 0.8;
+        }
+
+        .card.hr {
+            color: var(--danger);
+        }
+
+        .card.spo2 {
+            color: var(--primary);
+        }
+
+        .card.temp {
+            color: var(--warning);
+        }
+
+        .card.color-card {
+            color: var(--teal);
+        }
+
+        .card-header {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 12px;
+            color: var(--text-muted);
+            font-size: 0.9rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .card-header i {
+            font-size: 1.2rem;
+        }
+
+        .metric-value {
+            font-size: 3.5rem;
+            font-weight: 700;
+            line-height: 1;
+            color: var(--text-color);
+            letter-spacing: -2px;
+        }
+
+        .metric-unit {
+            font-size: 1rem;
+            font-weight: 400;
+            color: var(--text-muted);
+            margin-left: 4px;
+            letter-spacing: normal;
+        }
+
+        .metric-sub {
+            margin-top: 8px;
+            font-size: 0.8rem;
+            color: var(--text-muted);
+        }
+
+        /* ── Color Swatch ── */
+        .color-display {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            margin-top: 4px;
+        }
+
+        .color-swatch {
+            width: 64px;
+            height: 64px;
+            border-radius: 14px;
+            border: 3px solid rgba(128, 128, 128, 0.2);
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15), inset 0 1px 2px rgba(255, 255, 255, 0.2);
+            transition: background-color 0.4s ease, box-shadow 0.3s ease;
+            background-color: #000000;
+        }
+
+        .color-info {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+        }
+
+        .color-hex {
+            font-size: 1.6rem;
+            font-weight: 700;
+            color: var(--text-color);
+            letter-spacing: -0.5px;
+            font-family: 'Courier New', monospace;
+        }
+
+        .color-rgb {
+            font-size: 0.78rem;
+            color: var(--text-muted);
+            font-family: 'Courier New', monospace;
+        }
+
+        /* ── Chart ── */
+        .chart-container {
+            background: var(--card-bg);
+            backdrop-filter: blur(12px);
+            border: var(--glass-border);
+            border-radius: 16px;
+            padding: 24px;
+            box-shadow: var(--shadow);
+            height: 380px;
+            position: relative;
+        }
+
+        .chart-container h3 {
+            margin: 0 0 16px 0;
+            font-size: 1.1rem;
+            font-weight: 600;
+            color: var(--text-color);
+        }
+
+        /* ── History Table ── */
+        .history-container {
+            background: var(--card-bg);
+            backdrop-filter: blur(12px);
+            border: var(--glass-border);
+            border-radius: 16px;
+            padding: 24px;
+            box-shadow: var(--shadow);
+        }
+
+        .history-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 16px;
+        }
+
+        .history-header h3 {
+            font-size: 1.1rem;
+            font-weight: 600;
+            color: var(--text-color);
+        }
+
+        .reading-count {
+            font-size: 0.8rem;
+            color: var(--text-muted);
+            background: var(--table-stripe);
+            padding: 4px 10px;
+            border-radius: 9999px;
+        }
+
+        .history-scroll {
+            max-height: 320px;
+            overflow-y: auto;
+            border-radius: 12px;
+        }
+
+        .history-scroll::-webkit-scrollbar {
+            width: 6px;
+        }
+
+        .history-scroll::-webkit-scrollbar-track {
+            background: transparent;
+        }
+
+        .history-scroll::-webkit-scrollbar-thumb {
+            background: var(--text-muted);
+            border-radius: 3px;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.88rem;
+        }
+
+        thead {
+            position: sticky;
+            top: 0;
+            z-index: 1;
+        }
+
+        th {
+            background: var(--card-bg);
+            backdrop-filter: blur(8px);
+            color: var(--text-muted);
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            font-size: 0.75rem;
+            padding: 10px 14px;
+            text-align: left;
+            border-bottom: 2px solid rgba(0, 0, 0, 0.06);
+        }
+
+        td {
+            padding: 10px 14px;
+            color: var(--text-color);
+            border-bottom: 1px solid rgba(0, 0, 0, 0.04);
+        }
+
+        tbody tr:nth-child(even) {
+            background: var(--table-stripe);
+        }
+
+        tbody tr:hover {
+            background: var(--table-hover);
+        }
+
+        /* status tags */
+        .tag {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 6px;
+            font-size: 0.75rem;
+            font-weight: 600;
+        }
+
+        .tag-normal {
+            background: rgba(16, 185, 129, 0.12);
+            color: var(--success);
+        }
+
+        .tag-warning {
+            background: rgba(245, 158, 11, 0.12);
+            color: var(--warning);
+        }
+
+        .tag-danger {
+            background: rgba(239, 68, 68, 0.12);
+            color: var(--danger);
+        }
+
+        /* color dot in table */
+        .table-color-dot {
+            display: inline-block;
+            width: 18px;
+            height: 18px;
+            border-radius: 5px;
+            border: 2px solid rgba(128, 128, 128, 0.2);
+            vertical-align: middle;
+            margin-right: 6px;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+        }
+
+        .table-color-hex {
+            font-family: 'Courier New', monospace;
+            font-size: 0.8rem;
+            font-weight: 600;
+            vertical-align: middle;
+        }
+
+        @keyframes pulse {
+            0% {
+                transform: scale(0.95);
+                opacity: 0.8;
+            }
+
+            50% {
+                transform: scale(1.05);
+                opacity: 1;
+            }
+
+            100% {
+                transform: scale(0.95);
+                opacity: 0.8;
+            }
+        }
+
+        @keyframes fadeIn {
+            from {
+                opacity: 0;
+                transform: translateY(4px);
+            }
+
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        .fade-in {
+            animation: fadeIn 0.3s ease;
+        }
+
+        @media (max-width: 600px) {
+            .metrics-grid {
+                grid-template-columns: 1fr;
+            }
+
+            .metric-value {
+                font-size: 3rem;
+            }
+
+            .header {
+                flex-direction: column;
+                gap: 15px;
+            }
+
+            td,
+            th {
+                padding: 8px 8px;
+            }
+        }
+    </style>
+</head>
+
+<body>
+    <header class="header">
+        <div class="logo"><i class="ri-heart-pulse-line"></i> OPTAVITAL <span style="font-weight:300">Live</span></div>
+        <button class="theme-toggle" id="themeToggle">
+            <i class="ri-moon-line" id="themeIcon"></i>
+            <span id="themeLabel">Dark Mode</span>
+        </button>
+    </header>
+
+    <div class="container">
+        <!-- Status -->
+        <div class="status-row">
+            <div class="status-pill disconnected" id="statusPill">
+                <span class="status-dot"></span>
+                <span id="statusText">Connecting to server…</span>
+            </div>
+            <div class="cycle-badge" id="cycleBadge" style="display:none;">
+                <i class="ri-refresh-line"></i>
+                <span id="cycleText">Cycle —</span>
+            </div>
+        </div>
+
+        <!-- KPI Cards -->
+        <div class="metrics-grid">
+            <div class="card hr">
+                <div class="card-header"><i class="ri-heart-3-fill"></i> Heart Rate</div>
+                <div class="metric-value"><span id="hr_val">--</span><span class="metric-unit">bpm</span></div>
+                <div class="metric-sub" id="hr_sub"></div>
+            </div>
+            <div class="card spo2">
+                <div class="card-header"><i class="ri-drop-fill"></i> SpO₂</div>
+                <div class="metric-value"><span id="spo2_val">--</span><span class="metric-unit">%</span></div>
+                <div class="metric-sub" id="spo2_sub"></div>
+            </div>
+            <div class="card temp">
+                <div class="card-header"><i class="ri-thermometer-fill"></i> Temperature</div>
+                <div class="metric-value"><span id="temp_val">--</span><span class="metric-unit">°C</span></div>
+                <div class="metric-sub" id="temp_sub"></div>
+            </div>
+            <div class="card color-card">
+                <div class="card-header"><i class="ri-palette-fill"></i> Detected Color</div>
+                <div class="color-display">
+                    <div class="color-swatch" id="colorSwatch"></div>
+                    <div class="color-info">
+                        <div class="color-hex" id="colorHex">#------</div>
+                        <div class="color-rgb" id="colorRgb">R:-- G:-- B:--</div>
+                    </div>
+                </div>
+                <div class="metric-sub" id="color_sub">Waiting for sensor…</div>
+            </div>
+        </div>
+
+        <!-- Chart -->
+        <div class="chart-container">
+            <h3><i class="ri-line-chart-line"></i> Live Trends</h3>
+            <canvas id="liveChart"></canvas>
+        </div>
+
+        <!-- History Table -->
+        <div class="history-container">
+            <div class="history-header">
+                <h3><i class="ri-history-line"></i> Cycle History</h3>
+                <span class="reading-count" id="readingCount">0 cycles</span>
+            </div>
+            <div class="history-scroll">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Time</th>
+                            <th>Cycle</th>
+                            <th>HR (bpm)</th>
+                            <th>HR Status</th>
+                            <th>SpO₂ (%)</th>
+                            <th>SpO₂ Status</th>
+                            <th>Temp (°C)</th>
+                            <th>Temp Status</th>
+                            <th>Color</th>
+                        </tr>
+                    </thead>
+                    <tbody id="historyBody">
+                        <tr>
+                            <td colspan="9" style="text-align:center;color:var(--text-muted);padding:30px;">Waiting for
+                                sensor data…</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ── 1. Theme ──────────────────────────────────────────
+        const themeIcon = document.getElementById('themeIcon');
+        const themeLabel = document.getElementById('themeLabel');
+        const themeToggle = document.getElementById('themeToggle');
+
+        function applyTheme(theme) {
+            document.documentElement.setAttribute('data-theme', theme);
+            localStorage.setItem('theme', theme);
+            themeIcon.className = theme === 'dark' ? 'ri-sun-line' : 'ri-moon-line';
+            themeLabel.textContent = theme === 'dark' ? 'Light Mode' : 'Dark Mode';
+        }
+        const initialTheme = localStorage.getItem('theme') ||
+            (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        applyTheme(initialTheme);
+
+        themeToggle.addEventListener('click', function () {
+            const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+            applyTheme(next);
+            if (typeof chart !== 'undefined') updateChartTheme(next);
+        });
+
+        // ── 2. DOM refs ───────────────────────────────────────
+        const statusPill = document.getElementById('statusPill');
+        const statusText = document.getElementById('statusText');
+        const cycleBadge = document.getElementById('cycleBadge');
+        const cycleText = document.getElementById('cycleText');
+        const hrEl = document.getElementById('hr_val');
+        const spo2El = document.getElementById('spo2_val');
+        const tempEl = document.getElementById('temp_val');
+        const hrSub = document.getElementById('hr_sub');
+        const spo2Sub = document.getElementById('spo2_sub');
+        const tempSub = document.getElementById('temp_sub');
+        const colorSwatch = document.getElementById('colorSwatch');
+        const colorHex = document.getElementById('colorHex');
+        const colorRgb = document.getElementById('colorRgb');
+        const colorSub = document.getElementById('color_sub');
+        const historyBody = document.getElementById('historyBody');
+        const readingCount = document.getElementById('readingCount');
+        let totalCycles = 0;
+        let firstRow = true;
+
+        // ── 3. Chart ──────────────────────────────────────────
+        const ctx = document.getElementById('liveChart').getContext('2d');
+        const isDark = initialTheme === 'dark';
+        const tc = isDark ? '#94a3b8' : '#6b7280';
+        const gc = isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.05)';
+
+        const chart = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: [],
+                datasets: [
+                    {
+                        label: 'Heart Rate (bpm)',
+                        borderColor: '#ef4444',
+                        backgroundColor: function (ctx) {
+                            var g = ctx.chart.ctx.createLinearGradient(0, 0, 0, 280);
+                            g.addColorStop(0, 'rgba(239,68,68,0.3)'); g.addColorStop(1, 'rgba(239,68,68,0)'); return g;
+                        },
+                        data: [], tension: 0.4, fill: true, pointRadius: 4,
+                        pointBackgroundColor: '#ef4444', borderWidth: 2
+                    },
+                    {
+                        label: 'SpO₂ (%)',
+                        borderColor: '#3b82f6',
+                        backgroundColor: function (ctx) {
+                            var g = ctx.chart.ctx.createLinearGradient(0, 0, 0, 280);
+                            g.addColorStop(0, 'rgba(59,130,246,0.3)'); g.addColorStop(1, 'rgba(59,130,246,0)'); return g;
+                        },
+                        data: [], tension: 0.4, fill: true, pointRadius: 4,
+                        pointBackgroundColor: '#3b82f6', borderWidth: 2
+                    },
+                    {
+                        label: 'Temp (°C)',
+                        borderColor: '#f59e0b',
+                        data: [], tension: 0.4, fill: false, pointRadius: 4,
+                        pointBackgroundColor: '#f59e0b', borderWidth: 2, borderDash: [5, 5]
+                    }
+                ]
+            },
+            options: {
+                responsive: true, maintainAspectRatio: false,
+                animation: { duration: 400 },
+                interaction: { mode: 'index', intersect: false },
+                plugins: {
+                    legend: { labels: { color: tc, usePointStyle: true, padding: 16 } },
+                    tooltip: { mode: 'index', intersect: false }
+                },
+                scales: {
+                    x: { grid: { display: false }, ticks: { color: tc, maxTicksLimit: 10, font: { size: 10 } } },
+                    y: { grid: { color: gc }, ticks: { color: tc } }
+                }
+            }
+        });
+
+        function updateChartTheme(theme) {
+            var dark = theme === 'dark';
+            var textColor = dark ? '#94a3b8' : '#6b7280';
+            var gridColor = dark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.05)';
+            chart.options.scales.x.ticks.color = textColor;
+            chart.options.scales.y.ticks.color = textColor;
+            chart.options.scales.y.grid.color = gridColor;
+            chart.options.plugins.legend.labels.color = textColor;
+            chart.update();
+        }
+
+        // ── 4. Status helpers ─────────────────────────────────
+        function hrStatus(v) { if (v <= 0) return ''; if (v < 60) return '↓ Bradycardia'; if (v <= 100) return '✅ Normal'; return '↑ Tachycardia'; }
+        function spo2Status(v) { if (v <= 0) return ''; if (v >= 95) return '✅ Normal'; if (v >= 90) return '⚠️ Low'; return '🚨 Critical'; }
+        function tempStatus(v) {
+            if (v <= 0) return '';
+            if (v < 35.0) return '🥶 Hypothermia';
+            if (v < 36.1) return '↓ Below Normal';
+            if (v <= 37.2) return '✅ Normal';
+            if (v <= 38.0) return '🌡️ Low-grade Fever';
+            if (v <= 39.0) return '🔥 Fever';
+            if (v <= 40.0) return '⚠️ High Fever';
+            return '🚨 Very High Fever';
+        }
+        function tagClass(status) {
+            if (!status) return '';
+            if (status.includes('Normal')) return 'tag tag-normal';
+            if (status.includes('Fever') || status.includes('Low') || status.includes('Below') || status.includes('Tachy') || status.includes('Brady')) return 'tag tag-warning';
+            return 'tag tag-danger';
+        }
+
+        // ── 4b. Color helpers ─────────────────────────────────
+        function hexToRgb(hex) {
+            if (!hex || hex === '#000000' || hex.length < 7) return null;
+            var r = parseInt(hex.substring(1, 3), 16);
+            var g = parseInt(hex.substring(3, 5), 16);
+            var b = parseInt(hex.substring(5, 7), 16);
+            return { r: r, g: g, b: b };
+        }
+
+        function updateColorCard(colorVal) {
+            var hex = colorVal || '#000000';
+            colorSwatch.style.backgroundColor = hex;
+            colorHex.textContent = hex.toUpperCase();
+            var rgb = hexToRgb(hex);
+            if (rgb) {
+                colorRgb.textContent = 'R:' + rgb.r + '  G:' + rgb.g + '  B:' + rgb.b;
+                colorSub.textContent = 'TCS34725 sensor reading';
+            } else {
+                colorRgb.textContent = 'R:-- G:-- B:--';
+                colorSub.textContent = 'No color data';
+            }
+            // Dynamic glow effect based on detected color
+            colorSwatch.style.boxShadow = '0 2px 8px rgba(0,0,0,0.15), 0 0 20px ' + hex + '44';
+        }
+
+        // ── 5. Add history row ────────────────────────────────
+        function addHistoryRow(data) {
+            if (firstRow) { historyBody.innerHTML = ''; firstRow = false; }
+            var hs = hrStatus(data.hr), ss = spo2Status(data.spo2), ts = tempStatus(data.temp);
+            var colorVal = data.color || '#000000';
+            var tr = document.createElement('tr');
+            tr.className = 'fade-in';
+            tr.innerHTML =
+                '<td>' + (data.timestamp || '—') + '</td>' +
+                '<td>#' + (data.cycle || '—') + '</td>' +
+                '<td><strong>' + (data.hr || '—') + '</strong></td>' +
+                '<td><span class="' + tagClass(hs) + '">' + (hs || '—') + '</span></td>' +
+                '<td><strong>' + (data.spo2 || '—') + '</strong></td>' +
+                '<td><span class="' + tagClass(ss) + '">' + (ss || '—') + '</span></td>' +
+                '<td><strong>' + (data.temp || '—') + '</strong></td>' +
+                '<td><span class="' + tagClass(ts) + '">' + (ts || '—') + '</span></td>' +
+                '<td><span class="table-color-dot" style="background-color:' + colorVal + ';"></span><span class="table-color-hex">' + colorVal.toUpperCase() + '</span></td>';
+            historyBody.insertBefore(tr, historyBody.firstChild);
+            totalCycles++;
+            readingCount.textContent = totalCycles + ' cycle' + (totalCycles !== 1 ? 's' : '');
+            while (historyBody.children.length > 50) historyBody.removeChild(historyBody.lastChild);
+        }
+
+        // ── 6. Update UI ──────────────────────────────────────
+        function updateUI(data) {
+            if (data.hr > 0) { hrEl.innerText = data.hr; hrSub.innerText = hrStatus(data.hr); }
+            if (data.spo2 > 0) { spo2El.innerText = data.spo2; spo2Sub.innerText = spo2Status(data.spo2); }
+            if (data.temp > 0) { tempEl.innerText = data.temp; tempSub.innerText = tempStatus(data.temp); }
+
+            // Update color card
+            updateColorCard(data.color);
+
+            if (data.cycle > 0) {
+                cycleBadge.style.display = 'inline-flex';
+                cycleText.textContent = 'Cycle #' + data.cycle;
+            }
+
+            var label = data.timestamp || new Date().toLocaleTimeString();
+            if (chart.data.labels.length >= 30) {
+                chart.data.labels.shift();
+                chart.data.datasets.forEach(function (d) { d.data.shift(); });
+            }
+            chart.data.labels.push(label);
+            chart.data.datasets[0].data.push(data.hr || 0);
+            chart.data.datasets[1].data.push(data.spo2 || 0);
+            chart.data.datasets[2].data.push(data.temp || 0);
+            chart.update();
+
+            addHistoryRow(data);
+        }
+
+        // ── 7. Load history on connect ────────────────────────
+        function loadHistory() {
+            fetch('/api/history')
+                .then(function (r) { return r.json(); })
+                .then(function (result) {
+                    if (!result.history || result.history.length === 0) return;
+                    result.history.forEach(function (item) {
+                        chart.data.labels.push(item.timestamp || '');
+                        chart.data.datasets[0].data.push(item.hr || 0);
+                        chart.data.datasets[1].data.push(item.spo2 || 0);
+                        chart.data.datasets[2].data.push(item.temp || 0);
+                        addHistoryRow(item);
+                    });
+                    while (chart.data.labels.length > 30) {
+                        chart.data.labels.shift();
+                        chart.data.datasets.forEach(function (d) { d.data.shift(); });
+                    }
+                    chart.update();
+
+                    // Sort table newest first
+                    var rows = Array.from(historyBody.querySelectorAll('tr'));
+                    rows.reverse().forEach(function (r) { historyBody.appendChild(r); });
+
+                    var latest = result.latest;
+                    if (latest && latest.hr > 0) {
+                        hrEl.innerText = latest.hr; hrSub.innerText = hrStatus(latest.hr);
+                        spo2El.innerText = latest.spo2; spo2Sub.innerText = spo2Status(latest.spo2);
+                        tempEl.innerText = latest.temp; tempSub.innerText = tempStatus(latest.temp);
+                        updateColorCard(latest.color);
+                        if (latest.cycle > 0) { cycleBadge.style.display = 'inline-flex'; cycleText.textContent = 'Cycle #' + latest.cycle; }
+                    }
+                })
+                .catch(function (e) { console.log('History load failed:', e); });
+        }
+
+        // ── 8. Socket.IO ──────────────────────────────────────
+        var socket = io();
+
+        socket.on('connect', function () {
+            statusPill.classList.remove('disconnected');
+            statusPill.classList.add('connected');
+            statusText.innerText = 'Connected — Live';
+            loadHistory();
+        });
+
+        socket.on('disconnect', function () {
+            statusPill.classList.remove('connected');
+            statusPill.classList.add('disconnected');
+            statusText.innerText = 'Disconnected';
+        });
+
+        socket.on('sensor_update', function (data) {
+            updateUI(data);
+        });
+    </script>
+</body>
+
+</html>
